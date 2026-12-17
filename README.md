@@ -1,99 +1,125 @@
-# DevPulse - L2B7A2
+# DevPulse — Bug & Issue Tracker API
 
-> Internal Tech Issue & Feature Tracker
-> A collaborative platform for software teams to report bugs, suggest features, and coordinate resolutions.
+TypeScript + Express 5 + PostgreSQL REST API for issue tracking with role-based access control (`contributor` and `maintainer`), JWT access/refresh token authentication, and Vercel serverless support.
 
-## 🚀 Live URL
+## Table of Contents
 
-[https://l2a2-delta.vercel.app/](https://l2a2-delta.vercel.app/)
+- [Key Features](#key-features)
+- [Technology Stack](#technology-stack)
+- [Architecture & Database Schema](#architecture--database-schema)
+- [Repository Structure](#repository-structure)
+- [Prerequisites](#prerequisites)
+- [Installation & Setup](#installation--setup)
+- [Environment Variables](#environment-variables)
+- [Available Scripts](#available-scripts)
+- [API Endpoints](#api-endpoints)
+- [Known Limitations](#known-limitations)
 
-## ✨ Features
+## Key Features
 
-- **Authentication & Authorization**: Secure signup and login using JWT. Role-based access control with `contributor` and `maintainer` roles.
-- **Issue Management**: Create, read, update, and delete bugs and feature requests.
-- **Data Integrity**: Built with PostgreSQL using raw SQL (no ORMs) for high performance and strict schema enforcement.
+- **Authentication & Token Refresh** (`src/modules/auth/`): Signup with `bcryptjs` password hashing, login issuing a JSON `accessToken` and an `httpOnly` `sameSite: "strict"` `refreshToken` cookie, and token refresh via `POST /api/auth/refresh-token`.
+- **Role-Based Access Control** (`src/middleware/auth.ts`): `auth(...roles)` verifies `Authorization: Bearer <token>` against `JWT_ACCESS_SECRET` and enforces `contributor` / `maintainer` permissions.
+- **Issues CRUD & Filtering** (`src/modules/issues/`): Create `bug` or `feature_request` issues (minimum 20-character description), filter by `type` and `status` (`open | in_progress | resolved`), sort by `newest | oldest`, and enforce ownership/status rules on `PATCH` (contributors can only edit their own `open` issues; maintainers can edit or delete any issue).
+- **Auto-Initialized Schema** (`src/db/index.ts`): `initDB()` creates `users` and `issues` tables on startup using raw `pg` `Pool` queries.
+- **Request Logging & Error Handling**: `src/middleware/logger.ts` logs requests to stdout and `logs.txt`; `src/middleware/globalErrorHandler.ts` standardizes error responses.
 
-## 🛠️ Technology Stack
+## Technology Stack
 
-- **Backend**: Node.js, Express.js, TypeScript
-- **Database**: PostgreSQL (using `pg` driver)
-- **Security**: `bcryptjs` for password hashing, `jsonwebtoken` for secure API access
+| Layer | Technology |
+| --- | --- |
+| **Runtime & Language** | Node.js (ESM), TypeScript 6 (`tsx` in dev) |
+| **Framework** | Express 5 (`express@5.2.1`), `cors`, `cookie-parser`, `http-status-codes` |
+| **Database** | PostgreSQL (`pg` `Pool`, raw SQL) |
+| **Auth** | `jsonwebtoken`, `bcryptjs` |
+| **Deployment** | Vercel Serverless (`vercel.json` -> `api/index.ts`) |
 
-## ⚙️ Setup Instructions
+## Architecture & Database Schema
 
-### Prerequisites
+```mermaid
+flowchart LR
+    Client["Client (localhost:3000)"] --> Express["Express 5 (src/app.ts)"]
+    Express --> Auth["/api/auth (signup, login, refresh-token)"]
+    Express --> Issues["/api/issues (CRUD + filter/sort)"]
+    Auth --> PG[("PostgreSQL (pg Pool)")]
+    Issues --> PG
+```
 
-- Node.js (v24.x or higher)
-- PostgreSQL
+### Tables (`src/db/index.ts`)
 
-### Installation
+- **`users`**: `id`, `name`, `email` (unique), `password`, `role` (`'contributor' | 'maintainer'`), `created_at`, `updated_at`.
+- **`issues`**: `id`, `title`, `description` (`>= 20` chars), `type` (`'bug' | 'feature_request'`), `status` (`'open' | 'in_progress' | 'resolved'`), `reporter_id` (FK -> `users.id`), `created_at`, `updated_at`.
 
-1. **Clone the repository:**
+## Repository Structure
 
-   ```bash
-   git clone https://github.com/mrshanshuvo/l2a2.git
-   cd L2A2
-   ```
+```text
+.
+├── api/
+│   └── index.ts                  # Vercel serverless entrypoint (initDB + app)
+├── src/
+│   ├── app.ts                    # Express middleware, CORS, and route mounts
+│   ├── server.ts                 # Local server entrypoint
+│   ├── config/index.ts           # Environment variable loader
+│   ├── db/index.ts               # pg Pool and initDB() schema setup
+│   ├── middleware/               # auth, logger, globalErrorHandler
+│   └── modules/
+│       ├── auth/                 # signup, login, refresh-token
+│       └── issues/               # issue CRUD, filtering, and role checks
+├── vercel.json                   # Vercel rewrite to api/index.ts
+└── .env.example
+```
 
-2. **Install dependencies:**
+## Prerequisites
 
-   ```bash
-   npm install
-   ```
+- **Node.js** `20+`
+- **PostgreSQL** database
 
-3. **Environment Configuration:**
-   Create a `.env` file in the root directory based on `.env.example` and configure your variables:
+## Installation & Setup
 
-   ```env
-   PORT=5000
-   connectionString=postgres://username:password@localhost:5432/devpulse
-   access_secret=your_access_secret_key
-   refresh_secret=your_refresh_secret_key
-   access_token_expiration=1d
-   refresh_token_expiration=7d
-   ```
+```bash
+git clone https://github.com/mrshanshuvo/devpulse-bug-tracker.git
+cd devpulse-bug-tracker
+cp .env.example .env
+npm install
+npm run dev
+```
 
-4. **Start the development server:**
-   ```bash
-   npm run dev
-   ```
-   _Note: The database tables will automatically be initialized on server start via `db/index.ts`._
+## Environment Variables
 
-## 🌐 API Endpoints
+Defined in `.env.example` and `src/config/index.ts`:
 
-### Authentication Module
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `CONNECTIONSTRING` | Yes | — | PostgreSQL connection string |
+| `PORT` | No | `5000` | HTTP server port |
+| `JWT_ACCESS_SECRET` | Yes | — | Secret for signing access tokens |
+| `JWT_REFRESH_SECRET` | Yes | — | Secret for signing refresh tokens |
+| `JWT_ACCESS_EXPIRATION` | No | `15m` | Access token lifetime |
+| `JWT_REFRESH_EXPIRATION` | No | `7d` | Refresh token lifetime |
+| `NODE_ENV` | No | `development` | Runtime environment (`development` / `production`) |
 
-- `POST /api/auth/signup` - Register a new user (contributor or maintainer)
-- `POST /api/auth/login` - Authenticate user and receive JWT tokens
-- `POST /api/auth/refresh-token` - Generate a fresh access token
+## Available Scripts
 
-### Issues Module
+| Script | Command | Description |
+| --- | --- | --- |
+| `dev` | `tsx watch src/server.ts` | Start local development server with watch mode |
+| `build` | `tsc` | Compile TypeScript to `dist/` |
+| `start` | `node dist/src/server.js` | Run compiled production build |
+| `test` | — | Placeholder (no automated test suite implemented) |
 
-- `POST /api/issues` - Create a new issue (Auth required)
-- `GET /api/issues` - Retrieve all issues (Supports `?sort=newest|oldest`, `?type=bug|feature_request`, `?status=open|in_progress|resolved`)
-- `GET /api/issues/:id` - Retrieve full details of a specific issue
-- `PATCH /api/issues/:id` - Update issue details (Maintainer: any issue; Contributor: own open issue)
-- `DELETE /api/issues/:id` - Delete an issue (Maintainer only)
+## API Endpoints
 
-## 🗄️ Database Schema Summary
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/auth/signup` | Public | Register a `contributor` or `maintainer` |
+| `POST` | `/api/auth/login` | Public | Authenticate and receive `accessToken` + `refreshToken` cookie |
+| `POST` | `/api/auth/refresh-token` | Cookie | Issue a new `accessToken` from `refreshToken` cookie |
+| `POST` | `/api/issues` | `contributor`, `maintainer` | Create a `bug` or `feature_request` |
+| `GET` | `/api/issues` | Public | List issues (`?type=`, `?status=`, `?sort=newest\|oldest`) |
+| `GET` | `/api/issues/:id` | Public | Get a single issue with reporter details |
+| `PATCH` | `/api/issues/:id` | `contributor`, `maintainer` | Update an issue (contributors: own `open` issues only) |
+| `DELETE` | `/api/issues/:id` | `maintainer` | Delete an issue |
 
-### `users`
+## Known Limitations
 
-- `id` (Primary Key, Serial)
-- `name` (String, Required)
-- `email` (String, Unique, Required)
-- `password` (Hashed String, Required)
-- `role` (String, `contributor` or `maintainer`, Default: `contributor`)
-- `created_at` (Timestamp)
-- `updated_at` (Timestamp)
-
-### `issues`
-
-- `id` (Primary Key, Serial)
-- `title` (String, Required)
-- `description` (Text, Required, Min length 20)
-- `type` (String, `bug` or `feature_request`)
-- `status` (String, `open`, `in_progress`, `resolved`, Default: `open`)
-- `reporter_id` (Integer, reference to Users)
-- `created_at` (Timestamp)
-- `updated_at` (Timestamp)
+- CORS origin in `src/app.ts` is hardcoded to `http://localhost:3000`.
+- `npm test` is unimplemented.
